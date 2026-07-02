@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+
+  rooms-db:
+    image: postgres:15-alpine
+    container_name: rooms-db
+    environment:
+      POSTGRES_DB: rooms_db
+      POSTGRES_USER: rooms_user
+      POSTGRES_PASSWORD: rooms_pass
+    ports:
+      - "5433:5432"
+    volumes:
+      - rooms_data:/var/lib/postgresql/data
+    networks:
+      - hotel-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rooms_user -d rooms_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  reservations-db:
+    image: postgres:15-alpine
+    container_name: reservations-db
+    environment:
+      POSTGRES_DB: reservations_db
+      POSTGRES_USER: reservations_user
+      POSTGRES_PASSWORD: reservations_pass
+    ports:
+      - "5434:5432"
+    volumes:
+      - reservations_data:/var/lib/postgresql/data
+    networks:
+      - hotel-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reservations_user -d reservations_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  svc-rooms:
+    build:
+      context: ./svc-rooms
+      dockerfile: Dockerfile
+    container_name: svc-rooms
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://rooms-db:5432/rooms_db
+      SPRING_DATASOURCE_USERNAME: rooms_user
+      SPRING_DATASOURCE_PASSWORD: rooms_pass
+    ports:
+      - "8081:8081"
+    depends_on:
+      rooms-db:
+        condition: service_healthy
+    networks:
+      - hotel-network
+
+  svc-reservations:
+    build:
+      context: ./svc-reservations
+      dockerfile: Dockerfile
+    container_name: svc-reservations
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://reservations-db:5432/reservations_db
+      SPRING_DATASOURCE_USERNAME: reservations_user
+      SPRING_DATASOURCE_PASSWORD: reservations_pass
+      ROOMS_SERVICE_URL: http://svc-rooms:8081
+    ports:
+      - "8082:8082"
+    depends_on:
+      reservations-db:
+        condition: service_healthy
+      svc-rooms:
+        condition: service_started
+    networks:
+      - hotel-network
+
+  nginx-gateway:
+    image: nginx:1.25-alpine
+    container_name: nginx-gateway
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - svc-rooms
+      - svc-reservations
+    networks:
+      - hotel-network
+
+volumes:
+  rooms_data:
+  reservations_data:
+
+networks:
+  hotel-network:
+    driver: bridge
